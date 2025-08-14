@@ -195,7 +195,11 @@ local Provider = {
                 end
 
                 for _, message in ipairs(messages) do
-                    args.on_read(nil, message)
+                    args.on_read(nil, {
+                      role = message.role,
+                      role_label = util.title_case(message.role),
+                      content = message.content
+                    })
                 end
             end),
 

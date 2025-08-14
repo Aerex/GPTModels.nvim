@@ -166,4 +166,13 @@ M.get_relevant_diagnostics = function(diagnostics, selection)
 	return relevant_diagnostics, count
 end
 
+M.title_case = function(text)
+  if string.len(text) > 1 then
+    local i = string.sub(text, 0, 1)
+    local j = string.sub(text, 2)
+    return i:upper() .. j:lower()
+  end
+  return text:upper()
+end
+
 return M

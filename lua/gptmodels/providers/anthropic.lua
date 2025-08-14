@@ -135,7 +135,11 @@ local provider = {
                     return
                 end
 
-                args.on_read(nil, decoded_data.content[1].text)
+                args.on_read(nil, {
+                  role = decoded_data.content[1].text.role,
+                  role_label = util.title_case(decoded_data.content[1].text.role),
+                  content = decoded_data.content[1].text.content
+                })
             end),
 
             -- TODO Test that this doesn't throw when on_end isn't passed in

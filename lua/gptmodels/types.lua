@@ -6,6 +6,7 @@
 
 ---@class LlmMessage
 ---@field role Role
+---@field role_label string
 ---@field content string
 
 ---@class LlmGenerateArgs

@@ -1,6 +1,8 @@
 local cmd = require("gptmodels.cmd")
+local util = require("gptmodels.util")
 
 local _wca_api_call = ""
+
 local generate_wca_api_call = function()
   if _wca_api_call == "" then
     local data_path = vim.fn.stdpath("data") .. "/wca_api_call.txt"
@@ -8,6 +10,8 @@ local generate_wca_api_call = function()
     if file then
       _wca_api_call = file:read("*a"):gsub("\n", "")
       file:close()
+    elseif os.getenv('WCA_ENDPOINT') ~= nil then
+      _wca_api_call = tostring(os.getenv('WCA_ENDPOINT'))
     else
       vim.notify(data_path .. " must contain the WCA API call.", vim.log.levels.ERROR)
     end
@@ -84,6 +88,7 @@ end
 local format_user_messages = function(llm_data)
   return base64_encode(vim.json.encode({ message_payload = { messages = llm_data.messages } }))
 end
+
 
 ---@type LlmProvider
 local provider = {
@@ -206,6 +211,7 @@ local provider = {
 
                 args.on_read(nil, {
                     role = decoded_data.response.message.role,
+                    role_label = util.title_case(decoded_data.response.message.role),
                     content = decoded_data.response.message.content,
                 })
             end),

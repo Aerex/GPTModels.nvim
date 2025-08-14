@@ -123,6 +123,7 @@ local provider = {
                 end
                 args.on_read(nil, {
                     role = decoded_data.candidates[1].content.role,
+                    role_label = util.title_case(decoded_data.candidates[1].content.role),
                     content = helpers.content_from_parts(decoded_data.candidates[1].content.parts),
                 })
             end),

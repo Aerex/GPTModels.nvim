@@ -7,12 +7,44 @@ local Store = require("gptmodels.store")
 local prompts = require("gptmodels.prompts")
 
 local M = {}
-
+local WRAP_WIDTH_PERCENTAGE = 0.20
 local WINDOW_TITLE_PREFIX = "Chat w/ "
 
+---@param data string
+---@param winid integer
+---@return table # a list of tabbed words
+local tab_content = function(data, winid)
+  local wrapped_text = {}
+  local wrapped_text_line = {}
+  local width = vim.api.nvim_win_get_width(winid)
+  local tab_space = string.rep(' ', 4)
+  local max_wrap_width = width - (width * WRAP_WIDTH_PERCENTAGE) - #tab_space
+  local remaining_width_limit = max_wrap_width
+
+  for _, word in pairs(vim.split(data, ' ')) do
+    if #word < remaining_width_limit then
+      table.insert(wrapped_text_line, word)
+      remaining_width_limit = remaining_width_limit - #word
+    else
+      table.insert(wrapped_text_line, 1, tab_space)
+      remaining_width_limit = max_wrap_width
+      table.insert(wrapped_text, vim.fn.join(wrapped_text_line, ' '))
+      wrapped_text_line = {}
+    end
+  end
+
+  if #wrapped_text_line > 0 then
+    table.insert(wrapped_text_line, 1, tab_space)
+    table.insert(wrapped_text, vim.fn.join(wrapped_text_line, ' '))
+    wrapped_text_line = {}
+  end
+  return wrapped_text
+end
+
 ---@param bufnr integer
+---@param winid integer
 ---@param messages LlmMessage[]
-local safe_render_buffer_from_messages = function(bufnr, messages)
+local safe_render_buffer_from_messages = function(bufnr, winid, messages)
 	if not bufnr then
 		return
 	end -- can happen when popup has been unmounted
@@ -24,12 +56,18 @@ local safe_render_buffer_from_messages = function(bufnr, messages)
 
 	local lines = {}
 	for _, message in ipairs(messages) do
-		local message_content = vim.split(message.content, "\n")
-		lines = util.merge_tables(lines, message_content)
+    table.insert(lines, message.role_label)
+    if winid == nil then
+      winid = vim.fn.bufwinid(bufnr)
+    end
+    for _, content_ln in pairs(tab_content(message.content, winid)) do
+        table.insert(lines, content_ln)
+    end
 		table.insert(lines, "---")
 	end
 	vim.api.nvim_buf_set_lines(bufnr, 0, -1, true, lines)
 end
+
 
 ---generate LlmMessages with file name and file content off of given file names
 ---@param file_names string[]
@@ -56,16 +94,17 @@ local extract_and_generate_file_messages = function(file_names)
 end
 
 ---@param input_bufnr integer
+---@param chat_winid integer
 ---@param chat_bufnr integer
-local on_CR = function(input_bufnr, chat_bufnr)
+local on_CR = function(input_bufnr,chat_winid, chat_bufnr)
 	local input_lines = vim.api.nvim_buf_get_lines(input_bufnr, 0, -1, false)
 	local input_text = table.concat(input_lines, "\n")
 
 	-- Put input text into chat store
-	Store.chat.chat:append({ role = "user", content = input_text })
+	Store.chat.chat:append({ role_label = "User", role = "user", content = input_text })
 
 	-- Render the chat window
-	safe_render_buffer_from_messages(chat_bufnr, Store.chat.chat:read())
+	safe_render_buffer_from_messages(chat_bufnr, chat_winid, Store.chat.chat:read())
 
 	-- Clear input buf, store
 	vim.api.nvim_buf_set_lines(input_bufnr, 0, -1, true, {})
@@ -88,7 +127,7 @@ local on_CR = function(input_bufnr, chat_bufnr)
 			if err then
 				-- TODO This message shouldn't be added to the store, it should just be rendered on the screen
 				Store.chat.chat:append({ role = "assistant", content = err })
-				safe_render_buffer_from_messages(Store.chat.chat.popup.bufnr, Store.chat.chat:read())
+				safe_render_buffer_from_messages(Store.chat.chat.popup.bufnr, Store.chat.chat.popup.winid, Store.chat.chat:read())
 				return
 			end
 
@@ -97,7 +136,7 @@ local on_CR = function(input_bufnr, chat_bufnr)
 				Store.chat.chat:append(message)
 			end
 
-			safe_render_buffer_from_messages(Store.chat.chat.popup.bufnr, Store.chat.chat:read())
+			safe_render_buffer_from_messages(Store.chat.chat.popup.bufnr, Store.chat.chat.popup.winid, Store.chat.chat:read())
 
 			-- scroll to the bottom if the window's still open and the user is not in it
 			-- (If they're in it, the priority is for them to be able to nav around and yank)
@@ -158,45 +197,6 @@ function M.build_and_mount(providers, selection)
 	-- Chat in markdown
 	vim.bo[chat.bufnr].filetype = "markdown"
 
-	-- Add text selection to input buf
-	if selection then
-		-- If selected lines are given, it's like a new session, so we'll nuke all else
-		local extent_job = Store:get_job()
-		if extent_job then
-			extent_job.die()
-			vim.wait(100, function()
-				return extent_job.done()
-			end)
-		end
-
-		-- clear chat window
-		vim.api.nvim_buf_set_lines(chat.bufnr, 0, -1, true, {})
-		Store.chat.chat:clear()
-
-		-- clear files
-		Store.chat:clear_files()
-
-		-- clear / add selection to input
-		Store.chat.input:clear()
-		vim.api.nvim_buf_set_lines(input.bufnr, 0, -1, true, selection.lines)
-
-		-- Go to bottom of input and enter insert mode
-		local keys = vim.api.nvim_replace_termcodes("<Esc>Go", true, true, true)
-		vim.api.nvim_feedkeys(keys, "mtx", true)
-	else
-		-- If there's saved input, render that
-		local input_content = Store.chat.input:read()
-		if input_content then
-			com.safe_render_buffer_from_text(input.bufnr, input_content)
-		end
-
-		-- If there's a chat history, open with that.
-		safe_render_buffer_from_messages(chat.bufnr, Store.chat.chat:read())
-
-		-- Get the files back
-		com.set_input_top_border_text(input, Store.chat:get_filenames())
-	end
-
 	local layout = Layout(
 		{
 			position = "50%",
@@ -229,7 +229,7 @@ function M.build_and_mount(providers, selection)
 		noremap = true,
 		silent = true,
 		callback = function()
-			on_CR(input.bufnr, chat.bufnr)
+			on_CR(input.bufnr, chat.winid, chat.bufnr)
 		end,
 	})
 
@@ -343,6 +343,47 @@ function M.build_and_mount(providers, selection)
 
 	vim.wo[chat.winid].wrap = true
 	vim.wo[input.winid].wrap = true
+  
+	-- Add text selection to input buf
+	if selection then
+		-- If selected lines are given, it's like a new session, so we'll nuke all else
+		local extent_job = Store:get_job()
+		if extent_job then
+			extent_job.die()
+			vim.wait(100, function()
+				return extent_job.done()
+			end)
+		end
+
+		-- clear chat window
+		vim.api.nvim_buf_set_lines(chat.bufnr, 0, -1, true, {})
+		Store.chat.chat:clear()
+
+		-- clear files
+		Store.chat:clear_files()
+
+		-- clear / add selection to input
+		Store.chat.input:clear()
+		vim.api.nvim_buf_set_lines(input.bufnr, 0, -1, true, selection.lines)
+
+		-- Go to bottom of input and enter insert mode
+		local keys = vim.api.nvim_replace_termcodes("<Esc>Go", true, true, true)
+		vim.api.nvim_feedkeys(keys, "mtx", true)
+	else
+		-- If there's saved input, render that
+		local input_content = Store.chat.input:read()
+		if input_content then
+			com.safe_render_buffer_from_text(input.bufnr, input_content)
+		end
+
+		-- If there's a chat history, open with that.
+		safe_render_buffer_from_messages(chat.bufnr, chat.winid, Store.chat.chat:read())
+
+		-- Get the files back
+		com.set_input_top_border_text(input, Store.chat:get_filenames())
+	end
+
+
 
 	-- Notify of any errors / warnings
     com.check_deps(providers)
